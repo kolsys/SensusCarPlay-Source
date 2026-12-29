@@ -1,8 +1,24 @@
 """Builds the ARM package. Needs the Python packages ziglang and PySide6. The package goes to
-out/package. The last part makes a store repository of it, if repo-tool.py of
+out/package. With `vbf <AA> [--part 31667039]`, also packs a USB-installable VBF into out/vbf.
+The last part makes a store repository of it, if repo-tool.py of
 https://github.com/aaayd/SPAppstore-SampleRepo is in the folder next to this one."""
 from pathlib import Path
-import os, subprocess, sys, shutil, tempfile
+import os, re, subprocess, sys, shutil, tempfile
+
+USAGE = 'usage: python3 build.py [vbf <AA> [--part 31667039]]'
+args = sys.argv[1:]
+vbf_sw = None
+vbf_part = '31667039'
+if args:
+    if len(args) not in (2, 4) or args[0] != 'vbf':
+        sys.exit(USAGE)
+    vbf_sw = args[1]
+    if not re.fullmatch(r'[A-Z]{2}', vbf_sw):
+        sys.exit(USAGE)
+    if len(args) == 4:
+        if args[2] != '--part' or not re.fullmatch(r'\d{8}', args[3]):
+            sys.exit(USAGE)
+        vbf_part = args[3]
 
 root = Path(__file__).resolve().parent
 os.chdir(root)
@@ -64,8 +80,33 @@ helper = tc.link('SensusCarPlayReceiver.exe',[helper]+objects,['coredll'])
 tester = str(out/'bluetooth.o')
 subprocess.check_call(tc.cxx+tc.cflags+tc.cxxflags+['-Wall','-Wframe-larger-than=3900','-c','src/bluetooth.cpp','-o',tester])
 tester = tc.link('SensusCarPlayBluetooth.exe',[tester],['coredll'])
-sys.path.insert(0,str(root))
-import icon
+def make_icons(pkg):
+    sizes = [('icon', 84), ('app_pane', 84), ('mini', 80), ('tile', 176)]
+    try:
+        sys.path.insert(0, str(root))
+        import icon
+    except ImportError:
+        src = root/'qml/logo.png'
+        shutil.copy(src, pkg/'qml/logo.png')
+        try:
+            from PIL import Image
+            img = Image.open(src)
+            for name, size in sizes:
+                img.resize((size, size), Image.LANCZOS).save(str(pkg/(name+'.png')))
+        except ImportError:
+            if not shutil.which('sips'):
+                sys.exit('need PySide6-Essentials or Pillow (or macOS sips) to generate icons')
+            for name, size in sizes:
+                subprocess.check_call(['sips', '-z', str(size), str(size), str(src), '--out', str(pkg/(name+'.png'))],
+                                      stdout=subprocess.DEVNULL)
+        print('icons: scaled from qml/logo.png (PySide6 not installed)')
+        return
+    if not icon.draw(106).save(str(pkg/'qml/logo.png')):            # 72 without the clear edge
+        raise RuntimeError('logo')
+    for name, size in sizes:
+        if not icon.draw(size).save(str(pkg/(name+'.png'))):
+            raise RuntimeError(name)
+
 with tempfile.TemporaryDirectory(dir=out) as tmp:
     pkg = Path(tmp)
     shutil.copy(exe, pkg)
@@ -79,15 +120,27 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
     (pkg/'qml').mkdir()
     for name in ['main.qml', 'problem.qml', 'actions.js', 'devices.png']:
         shutil.copy(root/'qml'/name,pkg/'qml')
-    if not icon.draw(106).save(str(pkg/'qml/logo.png')):            # 72 without the clear edge
-        raise RuntimeError('logo')
-    for name,size in [('icon',84),('app_pane',84),('mini',80),('tile',176)]:
-        if not icon.draw(size).save(str(pkg/(name+'.png'))):
-            raise RuntimeError(name)
+    make_icons(pkg)
     subprocess.check_call([sys.executable,root/'tools/ihu-manifest.py','app.conf',pkg])
     shutil.rmtree(out/'package', ignore_errors=True)
     shutil.copytree(pkg, out/'package')
     print('package:', out/'package')
+    if vbf_sw:
+        conf = (root/'app.conf').read_text(encoding='utf-8')
+        m = re.search(r'^VersionName\s*=\s*([^\s;]+)', conf, re.M)
+        if not m:
+            sys.exit('app.conf: no VersionName')
+        app_ver = m.group(1)
+        lzss_src = root/'tools/lzss.c'
+        lzss = out/('lzss.exe' if os.name == 'nt' else 'lzss')
+        if not lzss.exists() or lzss.stat().st_mtime < lzss_src.stat().st_mtime:
+            subprocess.check_call(toolchain.zig('cc') + ['-O2', '-w', '-o', str(lzss), str(lzss_src)])
+        vbf_out = out/'vbf'
+        shutil.rmtree(vbf_out, ignore_errors=True)
+        subprocess.check_call([sys.executable, str(root/'tools/deploy-vbf.py'), 'pack',
+                               str(out/'package'), str(vbf_out), '--lzss', str(lzss),
+                               '--part', vbf_part, '--sw-version', vbf_sw, '--app-version', app_ver])
+        print('vbf:', vbf_out)
     tool = root.parent/'SPAppstore-SampleRepo/repo-tool.py'
     if not tool.exists():
         sys.exit(0)
