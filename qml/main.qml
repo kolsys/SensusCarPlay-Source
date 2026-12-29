@@ -225,6 +225,7 @@ Item {
     property int mapSong: 0
     property int autoStart: 0
     property int oldMusic: 0                             // music goes the way it did before 1.0.7
+    property int hudGuidance: 0                          // turn-by-turn guidance on driver display & HUD
     property int autoFailed: 0                           // 1 it could not be changed, 2 it went off by itself
     property bool big: !!full || !nativeHost
     property int page: 0                                 // 0 the first screen, 1 settings, 2 test, 3 driver display
@@ -460,6 +461,22 @@ Item {
                           wireless ? "Off. Experimental: turn it on to have the car look for your iPhone by itself when you get in." :
                           autoStart ? "On (experimental). SensusCarPlay gets ready about a minute after the car is started. After the next start, open the app once: only then does it stay on. If the app does not open, restart the car once more, or plug in a USB stick with a file named SensusCarPlay-off." :
                                       "Off. Experimental: turn it on to have CarPlay open by itself when you plug in the iPhone."
+            }
+            Rectangle {
+                objectName: "hudSwitch"
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 224
+                width: parent.width; height: 80; radius: 22; color: surface
+                opacity: hudTap.enabled ? 1 : 0.5
+                Text { x: 26; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 26; color: "white"; text: "Cluster & HUD guidance (experimental)" }
+                Rectangle {
+                    anchors.right: parent.right; anchors.rightMargin: 24; y: 12; width: 98; height: 56; radius: 28
+                    color: hudGuidance ? positive : "#525257"
+                    Rectangle { x: hudGuidance ? 46 : 4; y: 4; width: 48; height: 48; radius: 24; color: "white" }
+                }
+                MouseArea {
+                    id: hudTap; anchors.fill: parent; enabled: running!==1 && blue!==1 && libraries!==1
+                    onClicked: root.probe(hudGuidance ? 17 : 16)
+                }
             }
             Rectangle {
                 objectName: "resizeSwitch"

@@ -331,6 +331,18 @@ public:
       set("oldMusic",voice::old);
       return;
     }
+    if(what==16 || what==17) {
+      // Turn-by-turn guidance on driver display & HUD (hud.h), kept for the next start
+      if(running==1 || blue==1) return;
+      const wchar_t *file=boot::in(g_base,L"hud-on");
+      if(what==16) { boot::put(file,1); DeleteFileW(boot::in(g_base,L"hud-try")); }
+      else DeleteFileW(file);
+      const bool on=boot::there(file);
+      if(shared::area) shared::area->hudWanted=on;
+      ihu_log(L"[host] cluster & HUD guidance: %s",on ? L"on" : L"off");
+      set("hudGuidance",on);
+      return;
+    }
     if(what==2) { set("exported",saver::start() ? 4 : 3); return; }     // 4: it goes on
     if(what==3) { if(shared::area) shared::area->stop=1; return; }
     if(what==1 && wireless && blue!=1) what=5;
@@ -362,6 +374,7 @@ public:
     memset(&shared::area->blue,0,sizeof shared::area->blue); memset(&shared::area->air,0,sizeof shared::area->air); blueBeat=0;
     memset(&shared::area->screen,0,sizeof shared::area->screen); told=0; set("lineCount",0);
     shared::area->air.on=air;
+    shared::area->hudWanted=boot::there(boot::in(g_base,L"hud-on"));
     seen=check::Status{};
     publish();
     wsprintfW(path,L"%sSensusCarPlayReceiver.exe",g_dir);
@@ -384,7 +397,8 @@ public:
     voice::old=boot::there(boot::in(g_base,L"music-old")); set("oldMusic",voice::old);
     cluster::home=g_base; cluster::read(); showMap();
     hw::native::begin(g_base);
-    if(shared::open()) { startDecoder(); voice::begin(); }
+    const bool hudOn=boot::there(boot::in(g_base,L"hud-on")); set("hudGuidance",hudOn);
+    if(shared::open()) { shared::area->hudWanted=hudOn; startDecoder(); voice::begin(); }
     readStatus();
     if(shared::area) fullSeen=shared::area->wantFull;
     set("autoStart",boot::wanted(g_base)); autoAt=(GetTickCount()+2500)|1;

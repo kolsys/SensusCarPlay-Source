@@ -153,18 +153,20 @@ class Ihu:
         libs.append(self._asm("thunks_" + name, text + slots))
         self.libs[name] = libs
 
-    def link(self, exe_name, objs, libnames):
+    def link(self, exe_name, objs, libnames, entry="ihu_arm_entry"):
+        """a name ending in .dll makes a DLL, whose entry is called as DllMain is"""
+        dll = exe_name.endswith(".dll")
         crt = []
-        for path in [os.path.join(self.sdk, "crt", s) for s in ("crt0.c", "ihulib.c", "entry.s")] + [os.path.join(HERE, "divide.s")]:
+        for path in [os.path.join(self.sdk, "crt", s) for s in ("crt0.c", "ihulib.c", "entry.s")] + [os.path.join(HERE, "divide.s"), os.path.join(HERE, "thread.s")]:
             obj = os.path.join(self.lib, os.path.basename(path).replace(".", "_") + ".o")
             flags = [] if path.endswith(".s") else self.cflags
             subprocess.check_call(self.cc + flags + ["-c", path, "-o", obj])
             crt.append(obj)
         exe = os.path.join(self.out, exe_name)
         libs = [l for n in libnames for l in self.libs[n]]
-        run_rsp(zig("lld-link"), ["/machine:arm", "/filealign:0x1000", "/subsystem:windows", "/entry:ihu_arm_entry",
-                                  "/nodefaultlib", "/base:0x10000", "/merge:.rdata=.data", "/opt:ref",
-                                  "/out:" + exe] + objs + crt + libs, self.out)
+        run_rsp(zig("lld-link"), ["/machine:arm", "/filealign:0x1000", "/subsystem:windows", "/entry:" + entry,
+                                  "/nodefaultlib", "/base:" + ("0x10000000" if dll else "0x10000"), "/merge:.rdata=.data", "/opt:ref",
+                                  "/out:" + exe] + ["/dll", "/noimplib"] * dll + objs + crt + libs, self.out)
         subprocess.check_call([sys.executable, os.path.join(self.sdk, "tools", "ihu-cefix.py"), exe],
                               stdout=subprocess.DEVNULL)
         check(exe)

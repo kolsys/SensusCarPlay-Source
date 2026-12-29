@@ -17,6 +17,7 @@ static unsigned begun;
 #include "boot.h"
 #include "service.h"
 #include "programs.h"
+#include "hud.h"
 #include "quiet.h"
 #include "title.h"
 #include "fourth.h"
@@ -31,7 +32,7 @@ static unsigned begun;
 #include "source.h"
 using namespace check;
 static Status status;
-static wchar_t base[260];
+static wchar_t base[260],app[260];
 extern "C" int cr_random(void *out,unsigned n) {
     static BOOL (*make)(DWORD,BYTE*);
     if(!make) { HANDLE core=LoadLibraryW(L"coredll.dll"); if(core) *(void**)&make=GetProcAddressW(core,L"CeGenRandom"); }
@@ -152,7 +153,7 @@ static int work(bool byRadio) {
     unsigned looked=begun,nowAt=0;
     status.magic=Magic; status.run=begun; status.step=StepStart;
     if(!shared::open()) status.problem=5;
-    else { shared::clear(); shared::hush(); shared::area->stop=shared::area->wantMain=shared::area->calls=shared::area->source=shared::area->routed=shared::area->asked=shared::area->opened=shared::area->reloaded=0; shared::area->status=status; sock::four=shared::area->air.on!=0; }
+    else { shared::clear(); shared::hush(); shared::area->stop=shared::area->wantMain=shared::area->calls=shared::area->source=shared::area->routed=shared::area->asked=shared::area->opened=shared::area->reloaded=0; shared::area->hudWanted=boot::there(boot::in(base,L"hud-on")) ? 1u : 0u; shared::area->status=status; sock::four=shared::area->air.on!=0; }
     if(sock::four) ihu_log(L"[receiver] without a cable");
     if(status.problem) ;
     else if(!sock::start()) status.problem=1;
@@ -165,6 +166,7 @@ static int work(bool byRadio) {
     }
     plane::begin(base);
     release::begin(base); release::air=sock::four;
+    hud::begin(base,app);
     fourth::begin(base); reopen::opens=fourth::opened; reopen::reload=fourth::reload; present::fourthTile=fourth::step; present::mediaTile=&fourth::media; present::ourNumber=&fourth::mine; present::list=[](bool here,unsigned window,bool seen) { field::step(); choice::step(here,window,seen); }; wheel::also=choice::listen; choice::begin(base); title::begin(base); quiet::also=title::step;
     HANDLE thread[4]={};
     if(!status.problem) {
@@ -187,7 +189,7 @@ static int work(bool byRadio) {
         }
         // On the cable the phone is looked for in Bonjour, without it among the guests of the hotspot.
         for(int i=0;i<4;i++) if(!(thread[i]=CreateThread(0,0,!i && sock::four ? call::run : work[i],0,0,0))) ihu_log(L"[receiver] no thread %d, error %u",i,GetLastError());
-        HANDLE way=CreateThread(0,0,route::run,0,0,0),listen=CreateThread(0,0,wheel::run,0,0,0),told=CreateThread(0,0,present::run,0,0,0),below=CreateThread(0,0,under::run,0,0,0);
+        HANDLE way=CreateThread(0,0,route::run,0,0,0),listen=CreateThread(0,0,wheel::run,0,0,0),told=CreateThread(0,0,present::run,0,0,0),below=CreateThread(0,0,under::run,0,0,0),hudThread=CreateThread(0,0,hud::run,0,0,0);
         while(!shared::area->stop) {
             if(GetTickCount()-looked>1000) {
                 looked=GetTickCount();
@@ -200,6 +202,7 @@ static int work(bool byRadio) {
             finder::joined=session::lines[0].line!=sock::None || session::lines[1].line!=sock::None || session::lines[2].line!=sock::None;
             if(sock::four) { const unsigned far=shared::area->blue.step; status.shown=far>=2; status.phone=far>=3; status.asked=status.joined ? 200 : 0; }
             quiet::wanted=finder::joined || status.now; quiet::shown=status.now; quiet::here=finder::stage || finder::joined || status.now;
+            hud::live=status.now;
             present::wanted=status.now; present::source=(quiet::source&255)==route::CarPlay; present::music=shared::area->sound[0].on && shared::area->sound[0].kind==1;
             // The phone has come, and not only after a short break: with "Start with the car" the app is opened, if it is not.
             if(status.now) { if((!nowAt || t-nowAt>10000) && boot::wanted(base)) reopen::arrived=1; nowAt=t|1; }
@@ -214,7 +217,7 @@ static int work(bool byRadio) {
             shared::area->status=status;
         }
         if(!leave) ihu_log(L"[receiver] stopped by the app");
-        finder::stop=call::stop=over=1; route::over=1; quiet::shown=0; present::over=1;
+        finder::stop=call::stop=over=1; route::over=1; quiet::shown=0; present::over=hud::over=1;
         session::finish();
         if(!dim::finished) dim::finished=1;
         // The radio gets its source back while quiet.h still tells which one plays.
@@ -225,6 +228,7 @@ static int work(bool byRadio) {
         // While quiet.h still has the radio's functions open
         under::over=1;
         if(below) { if(WaitForSingleObject(below,5000)) ihu_log(L"[under] it does not end"); CloseHandle(below); }
+        if(hudThread) { WaitForSingleObject(hudThread,2000); CloseHandle(hudThread); }
         quiet::over=1;
         // The display first: it is wiped before anything else goes.
         for(int i=3;i>=0;i--) if(thread[i]) { if(WaitForSingleObject(thread[i],8000)) ihu_log(L"[receiver] thread %d does not end",i); CloseHandle(thread[i]); }
@@ -243,7 +247,6 @@ static int work(bool byRadio) {
     return 0;
 }
 // ---- started by the radio (boot.h, service.h): the radio's Qt has the first thread, the receiver the second, and the third looks after both
-static wchar_t app[260];
 static bool may; static volatile unsigned worked;
 static DWORD serve(void*) {
     for(int i=0;i<100 && !service::state;i++) Sleep(100);

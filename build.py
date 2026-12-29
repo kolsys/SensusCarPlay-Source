@@ -80,6 +80,11 @@ helper = tc.link('SensusCarPlayReceiver.exe',[helper]+objects,['coredll'])
 tester = str(out/'bluetooth.o')
 subprocess.check_call(tc.cxx+tc.cflags+tc.cxxflags+['-Wall','-Wframe-larger-than=3900','-c','src/bluetooth.cpp','-o',tester])
 tester = tc.link('SensusCarPlayBluetooth.exe',[tester],['coredll'])
+hud_c = str(out/'hud_helper.o')
+hud_s = str(out/'hud_guard.o')
+subprocess.check_call(tc.cc+tc.cflags+['-Wall','-Wextra','-c','hud/helper.c','-o',hud_c])
+subprocess.check_call(tc.cc+['-c','hud/guard.s','-o',hud_s])
+hud_dll = tc.link('SensusCarPlayHud.dll',[hud_c,hud_s],['coredll'],'hud_arm_entry')
 def make_icons(pkg):
     sizes = [('icon', 84), ('app_pane', 84), ('mini', 80), ('tile', 176)]
     try:
@@ -112,6 +117,7 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
     shutil.copy(exe, pkg)
     shutil.copy(helper, pkg)
     shutil.copy(tester, pkg)
+    shutil.copy(hud_dll, pkg)
     for name in ['LICENSE','LICENSE-host.txt','LICENSE-sdk.txt','NOTICE.txt']:
         shutil.copy(name,pkg/(name if name.endswith('.txt') else name+'.txt'))
     shutil.copy(br/'LICENSE.txt',pkg/'LICENSE-bearssl.txt')

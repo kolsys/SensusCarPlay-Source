@@ -101,6 +101,11 @@ for full, box in ((1, (10, 56, 748, 856)), (0, (10, 200, 748, 397))):
             if name == 'start': view.grabWindow().copy(8, 56, 752, 856).save(str(base/'out/settings-map-chosen.png'))      # docs/driver-display-chosen.png
             for key, value in dict(mapView=0, mapSide=0, mapEta=1, mapSize=0, mapZoom=10).items(): root.setProperty(key, value)
             QTest.qWait(20); calls.clear(); press('zoom1'); assert not calls; root.setProperty('mapZoom', 5)
+            for enabled in (0, 1):
+                root.setProperty('hudGuidance', enabled)
+                calls.clear(); press('hudSwitch')
+                assert calls == ([] if state.get('running') == 1 else [17 if enabled else 16]), (name, calls)
+            root.setProperty('hudGuidance', 0)
             press('tab1'); assert root.property('page') == 2; press('tab0'); assert root.property('page') == 1; press('tab1'); QTest.qWait(20)
             view.grabWindow().save(str(base/f'out/{name}-test.png')); calls.clear()
             press('button0'); press('button1')
