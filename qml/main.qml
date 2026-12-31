@@ -464,7 +464,7 @@ Item {
             }
             Rectangle {
                 objectName: "hudSwitch"
-                anchors.bottom: parent.bottom; anchors.bottomMargin: 224
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 172
                 width: parent.width; height: 80; radius: 22; color: surface
                 opacity: hudTap.enabled ? 1 : 0.5
                 Text { x: 26; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 26; color: "white"; text: "Cluster & HUD guidance (experimental)" }
@@ -480,7 +480,7 @@ Item {
             }
             Rectangle {
                 objectName: "resizeSwitch"
-                anchors.bottom: parent.bottom; anchors.bottomMargin: 120
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 84
                 width: parent.width; height: 80; radius: 22; color: surface
                 opacity: resizeTap.enabled ? 1 : 0.5
                 Text { x: 26; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 26; color: "white"; text: "Live CarPlay tile (experimental)" }
