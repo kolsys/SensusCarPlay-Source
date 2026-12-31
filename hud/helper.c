@@ -342,10 +342,17 @@ static DWORD stay(void *unused)
   HANDLE core = LoadLibraryW(L"coredll.dll"), map = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, 4 /* PAGE_READWRITE */, 0, HUD_SHARE_SIZE, HUD_SHARE);
   void *(*net)(DWORD, void *) = core ? GetProcAddressW(core, L"AddVectoredExceptionHandler") : 0;
   share = map ? MapViewOfFile(map, 6 /* read and write */, 0, 0, 0) : 0;
-  if (!module || !share || share->magic != HUD_MAGIC || share->helper != HUD_HELPER) return 0;      /* nobody of ours has asked for it */
+  if (!share || share->magic != HUD_MAGIC || share->helper != HUD_HELPER) return 0;      /* nobody of ours has asked for it */
+  /* How far it came, for the report: in a car it was loaded and then never heard of (2.0.11). 1 the thread runs, 2 this file stays loaded,
+   * 3 faults are caught, 4 the program was looked at. */
+  share->step = 1;
+  if (!module) return 0;
+  share->step = 2;
   share->state = HUD_LOOKING;
   if (!net || !net(1, (void *)on_fault)) { share->why = WHY_NO_NET; share->state = HUD_REFUSED; return 0; }
+  share->step = 3;
   if (guarded(&slots[0], look, 0)) car = 0;
+  share->step = 4;
   if (!car) { share->state = share->fault ? HUD_FAULT : HUD_REFUSED; return 0; }
 
   u32 app = 0, heard = GetTickCount() - 10000, no_handler = 0;

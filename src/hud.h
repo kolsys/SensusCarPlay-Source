@@ -207,7 +207,12 @@ static DWORD run(void *) {
             return 0;
         }
         if (share->beat != beat) { beat = share->beat; still = 0; }
-        else if (++still >= 50) { ihu_log(L"[hud] helper silent for 10 s"); leave(true); return 0; }
+        else if (++still >= 50) {
+            // What it has left behind tells where it stopped: step 0 its thread never ran or did not find our memory, 1 it could not stay loaded,
+            // 2 no way to catch faults, 3 it stopped while it looked at DIMManager, 4 it came through and stopped later
+            ihu_log(L"[hud] helper silent for 10 s: step %u, state %u, why %u, fault %x at %x, beat %u", (unsigned)share->step, s, (unsigned)share->why, (unsigned)share->fault, (unsigned)share->fault_at, (unsigned)share->beat);
+            leave(true); return 0;
+        }
         if (s < HUD_READY && now - since > 30000) { ihu_log(L"[hud] helper not ready within 30 s"); leave(false); return 0; }
         if (share->shown != shown) {
             shown = share->shown;

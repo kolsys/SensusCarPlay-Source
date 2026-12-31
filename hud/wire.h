@@ -6,7 +6,7 @@ typedef unsigned char hud_u8;
 typedef unsigned short hud_char;                       /* UTF-16 code unit: same layout as WinCE wchar_t (-fshort-wchar) and identical on host tests */
 typedef unsigned int hud_u32;
 
-#define HUD_HELPER 1                                   /* raised with every change of the helper or of this file */
+#define HUD_HELPER 2                                   /* raised with every change of the helper or of this file */
 #define HUD_SHARE L"SensusCarPlay_hud"
 enum { HUD_MAGIC = 0x53434831, HUD_SHARE_SIZE = 4096, HUD_LANES = 12 };
 
@@ -32,5 +32,6 @@ typedef struct {
   /* the app's */
   volatile hud_u32 app_beat, seq;                      /* seq is odd while `turn` is being written */
   hud_turn turn;
+  volatile hud_u32 step;                               /* the helper's: how far its start came (helper.c, stay). Last, so that nothing else moves */
 } hud_share;
 typedef char hud_share_fits[sizeof(hud_share) <= HUD_SHARE_SIZE ? 1 : -1];
