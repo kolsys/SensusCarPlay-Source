@@ -347,10 +347,34 @@ static void testWirelessIdentification() {
     assert(m.size() == 1 && !hasField(m[0], 24));
 }
 
+// As in a car: the identification is accepted, and the proof of the chip is asked for only after that. The subscription that went out in
+// between is sent once more when the proof is taken, and not a third time.
+static void testSubscribeAfterProof() {
+    u8 seq = 51;
+    linkUp(true);
+    feedPkg(makeComm(makeFrame(0x40, seq++, 99, 10, makeMsg(0x1d00, {}))), 1020); drainMsgs();
+    feedPkg(makeComm(makeFrame(0x40, seq++, 100, 10, makeMsg(0x1d02, {}))), 1030);
+    auto ids = drainIds();
+    assert(ids.size() == 1 && ids[0] == 0x5200);
+    feedPkg(makeComm(makeFrame(0x40, seq++, 101, 10, makeMsg(0xaa00, {}))), 1040);
+    ids = drainIds();
+    assert(ids.size() == 1 && ids[0] == 0xaa01 && !guidance::link.subscribed);
+    Bytes q = {0, 24, 0, 0}; for (int i = 0; i < 20; i++) q.push_back((u8)i);
+    feedPkg(makeComm(makeFrame(0x40, seq++, 102, 10, makeMsg(0xaa02, q))), 1050);
+    ids = drainIds();
+    assert(ids.size() == 1 && ids[0] == 0xaa03);
+    feedPkg(makeComm(makeFrame(0x40, seq++, 103, 10, makeMsg(0xaa05, {}))), 1060);
+    ids = drainIds();
+    assert(ids.size() == 1 && ids[0] == 0x5200 && guidance::link.subscribed);
+    feedPkg(makeComm(makeFrame(0x40, seq++, 104, 10, makeMsg(0x4e09, {}))), 1070);
+    assert(drainIds().empty());
+}
+
 int main() {
     testCommFraming();
     testHandshake(true);
     testWirelessIdentification();
+    testSubscribeAfterProof();
     testGuidanceDecoding();
     puts("OK");
     return 0;

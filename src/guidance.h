@@ -161,6 +161,7 @@ static void forgetRoute() {
     nav.activeSeen = false;
     nav.activeAt = 0;
 }
+static U routes, turns; static int stateTold;         // for the report: messages about the route and about turns, and the state that was told last
 static bool wireless, retold;          // the wireless CarPlay component is told in the identification; it was told a second time
 static void reset() {
     memset(&link, 0, sizeof link);
@@ -177,7 +178,7 @@ static void reset() {
 static void start(const u8 mac[6], U nowMs, bool air = false) {
     reset();
     memcpy(link.mac, mac, 6);
-    wireless = air; retold = false;
+    wireless = air; retold = false; routes = turns = 0; stateTold = -2;
     link.on = true;
     link.sent = 99;
     link.peerMost = 1500;
@@ -282,12 +283,14 @@ static void handleNav(U id, const u8 *body, U len, U nowMs) {
             copyStr(nav.app, sizeof nav.app, (const u8 *)app, (U)strlen(app));
         }
         if (state >= 0) nav.routeState = state;
+        if (!routes++ || state != stateTold) { stateTold = state; ihu_log(L"[guidance] the route, message %u: state %d (-1: not said; 1 and 3 to 6: it guides)", routes, state); }
         if (routeActive(nav.routeState)) { nav.activeSeen = true; nav.activeAt = nowMs; }
         if (state == 0) return;
         if (cur >= 0) nav.current = cur;
         if (rem >= 0) nav.distRemaining = rem;
         if (to >= 0) nav.distToManeuver = to;
     } else {
+        if (!turns++) ihu_log(L"[guidance] the first message about a turn");
         int idx = -1, type = -1, side = -1, angle = NoAngle;
         char road[128] = {};
         bool hasRoad = false;
@@ -327,6 +330,10 @@ static void handleMessage(const u8 *b, U n, U nowMs) {
         // So that field is added, or left out if it was there, and it is told once more. Not a second time.
         if ((bad & 1u << 24) && !retold) { retold = true; wireless = !wireless; identify(); }
     } else if (id == 0xaa00) {
+        // In a car the phone accepted the identification first and asked for the proof of the chip only then: the subscription had gone out in
+        // between, and no route came (2.0.11). So what was asked before the proof does not count, and it is asked again after it.
+        if (link.subscribed) ihu_log(L"[guidance] the proof is asked for after the subscription: it is sent again afterwards");
+        link.subscribed = false;
         link.authAsked = true;
         const u8 *cert = 0;
         const U k = pairing::certificate(cert);
