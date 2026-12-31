@@ -89,6 +89,28 @@ static std::vector<uint16_t> drainIds() {
     }
     return ids;
 }
+// The messages that go out, whole: 40 40, length, id, then the fields
+static std::vector<Bytes> drainMsgs() {
+    std::vector<Bytes> all;
+    const u8 *p = 0; unsigned n = 0;
+    while (guidance::popOut(p, n)) {
+        if (n >= 16 && p[0] == 0xff && p[1] == 0x5a && p[7] == 10 && p[9] == 0x40 && p[10] == 0x40) {
+            const unsigned k = (unsigned)(p[11] << 8 | p[12]);
+            assert(9 + k <= n);
+            all.push_back(Bytes(p + 9, p + 9 + k));
+        }
+    }
+    return all;
+}
+static bool hasField(const Bytes &m, unsigned id) {
+    for (size_t i = 6; i + 4 <= m.size();) {
+        const unsigned k = (unsigned)(m[i] << 8 | m[i + 1]);
+        assert(k >= 4 && i + k <= m.size());
+        if ((unsigned)(m[i + 2] << 8 | m[i + 3]) == id) return true;
+        i += k;
+    }
+    return false;
+}
 static std::u16string toU16(const hud_char *s) {
     std::u16string out;
     while (*s) out.push_back((char16_t)*s++);
@@ -284,9 +306,51 @@ static void testGuidanceDecoding() {
     assert(t.active == 0);
 }
 
+// Over Wi-Fi the identification has the wireless CarPlay component (field 24). A phone that refuses, naming that field, is told once
+// more the other way, and not a third time; another refusal changes nothing.
+static void linkUp(bool air) {
+    static const u8 mac[6] = {2, 0xaa, 0xbb, 0xcc, 0xdd, 0xee};
+    guidance::start(mac, 1000, air);
+    const u8 *p = 0; unsigned n = 0;
+    while (guidance::popOut(p, n)) {}
+    Bytes synPayload = {1, 4, 0x08, 0x00, 0, 0, 0, 0, 0, 0, 10, 0, 2};
+    Bytes init(guidance::Marker, guidance::Marker + 6), f = makeFrame(0x80, 50, 99, 0, synPayload), ack = makeFrame(0x40, 50, 99, 0, {});
+    init.insert(init.end(), f.begin(), f.end()); init.insert(init.end(), ack.begin(), ack.end());
+    feedPkg(makeComm(init), 1010);
+    assert(guidance::link.up && drainIds().empty());
+}
+static void testWirelessIdentification() {
+    u8 seq = 51;
+    linkUp(false);
+    feedPkg(makeComm(makeFrame(0x40, seq++, 99, 10, makeMsg(0x1d00, {}))), 1020);
+    auto m = drainMsgs();
+    assert(m.size() == 1 && m[0][4] == 0x1d && m[0][5] == 0x01 && hasField(m[0], 17) && hasField(m[0], 30) && !hasField(m[0], 24));
+    // as the phone in the car answered: 1d03, one empty field with the number 24
+    feedPkg(makeComm(makeFrame(0x40, seq++, 100, 10, makeMsg(0x1d03, {0, 4, 0, 24}))), 1030);
+    m = drainMsgs();
+    assert(m.size() == 1 && m[0][5] == 0x01 && hasField(m[0], 24) && hasField(m[0], 17) && hasField(m[0], 30));
+    feedPkg(makeComm(makeFrame(0x40, seq++, 101, 10, makeMsg(0x1d03, {0, 4, 0, 24}))), 1040);
+    assert(drainMsgs().empty());
+    feedPkg(makeComm(makeFrame(0x40, seq++, 101, 10, makeMsg(0x1d02, {}))), 1050);
+    assert(guidance::link.identified);
+
+    seq = 51; linkUp(true);
+    feedPkg(makeComm(makeFrame(0x40, seq++, 99, 10, makeMsg(0x1d00, {}))), 1020);
+    m = drainMsgs();
+    assert(m.size() == 1 && hasField(m[0], 24) && hasField(m[0], 17) && hasField(m[0], 30));
+    feedPkg(makeComm(makeFrame(0x40, seq++, 100, 10, makeMsg(0x1d03, {0, 4, 0, 30}))), 1030);     // another field: nothing is guessed
+    assert(drainMsgs().empty());
+    seq = 51; linkUp(true);
+    feedPkg(makeComm(makeFrame(0x40, seq++, 99, 10, makeMsg(0x1d00, {}))), 1020); drainMsgs();
+    feedPkg(makeComm(makeFrame(0x40, seq++, 100, 10, makeMsg(0x1d03, {0, 4, 0, 24}))), 1030);
+    m = drainMsgs();
+    assert(m.size() == 1 && !hasField(m[0], 24));
+}
+
 int main() {
     testCommFraming();
     testHandshake(true);
+    testWirelessIdentification();
     testGuidanceDecoding();
     puts("OK");
     return 0;

@@ -161,6 +161,7 @@ static void forgetRoute() {
     nav.activeSeen = false;
     nav.activeAt = 0;
 }
+static bool wireless, retold;          // the wireless CarPlay component is told in the identification; it was told a second time
 static void reset() {
     memset(&link, 0, sizeof link);
     const bool tbt = nav.turnByTurn;
@@ -172,9 +173,11 @@ static void reset() {
     nav.distRemaining = -1;
     nav.distToManeuver = -1;
 }
-static void start(const u8 mac[6], U nowMs) {
+// air: the session runs over Wi-Fi. The phone then wants the accessory to say so in its identification (see identify)
+static void start(const u8 mac[6], U nowMs, bool air = false) {
     reset();
     memcpy(link.mac, mac, 6);
+    wireless = air; retold = false;
     link.on = true;
     link.sent = 99;
     link.peerMost = 1500;
@@ -217,12 +220,14 @@ static void identify() {
     U at = msg.open(17);
     msg.two(0, 0); msg.word(1, "blue"); msg.flag(2); msg.raw(3, link.mac, 6); msg.word(4, "blue"); msg.flag(5);
     msg.shut(at);
+    // As bluetooth.h tells it over Bluetooth, where the same phone took it: a number of its own, a name, iAP2 and CarPlay go over it
+    if (wireless) { at = msg.open(24); msg.two(0, 1); msg.word(1, Name); msg.flag(2); msg.flag(4); msg.shut(at); }
     at = msg.open(30);
     msg.two(0, RouteCompId); msg.word(1, "RouteGuidance");
     msg.two(2, 64); msg.two(4, 64); msg.two(6, 8);
     msg.shut(at);
     msg.send();
-    ihu_log(L"[guidance] sent 0x1d01 identification");
+    ihu_log(L"[guidance] sent 0x1d01 identification, wireless component: %u", (U)wireless);
 }
 static void subscribe() {
     msg.start(0x5200);
@@ -318,6 +323,9 @@ static void handleMessage(const u8 *b, U n, U nowMs) {
         U bad = 0;
         while (p.next()) if (p.id < 32) bad |= 1u << p.id;
         ihu_log(L"[guidance] identification rejected, fields %x", bad);
+        // Over Wi-Fi a phone refused an identification without the wireless CarPlay component, naming field 24 (seen in a car, 2.0.10).
+        // So that field is added, or left out if it was there, and it is told once more. Not a second time.
+        if ((bad & 1u << 24) && !retold) { retold = true; wireless = !wireless; identify(); }
     } else if (id == 0xaa00) {
         link.authAsked = true;
         const u8 *cert = 0;

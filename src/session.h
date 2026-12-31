@@ -1093,7 +1093,7 @@ static void step(unsigned ms) {
             if(!tunnel.wanted || tunnel.line!=None) { sock::close(s); continue; }
             tunnel.line=s; tunnel.n=tunnel.pn=0;
             ihu_log(L"[guidance] tunnel open");
-            guidance::start(pairing::me.mac,GetTickCount());
+            guidance::start(pairing::me.mac,GetTickCount(),sock::four);
         } else {
             Stream &t2=screen[i-Screen];
             if(!t2.wanted || t2.line!=None) { sock::close(s); continue; }
