@@ -238,7 +238,8 @@ Item {
     onNowChanged: page=0
     onFullChanged: if(!full && now) page=0
     onActivePaneChanged: if(!activePane && now) page=0
-    property string words: libraries && running!==1 && blue!==1 ? libraryGuide : air ? airSays[1] : blue ? blueGuide : ready ? "Keep Bluetooth and Wi-Fi on in the iPhone, then tap Connect. No cable is needed." : guide
+    property int hud: 0                                  // the test of the turn arrows runs
+    property string words: hud && running===1 ? "HUD test: stay parked and look at the driver display and the windshield. It ends by itself after about a minute." : libraries && running!==1 && blue!==1 ? libraryGuide : air ? airSays[1] : blue ? blueGuide : ready ? "Keep Bluetooth and Wi-Fi on in the iPhone, then tap Connect. No cable is needed." : guide
     // Keep graphics static and use the system font on the head unit.
     property color surface: "#1c1c1e"
     property color secondary: "#b1b1ba"
@@ -624,7 +625,7 @@ Item {
             }
             Rectangle {
                 objectName: "button4"
-                anchors.bottom: parent.bottom; anchors.bottomMargin: 92; x: 32; width: (parent.width-76)/2; height: 66; radius: 18
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 92; x: 32; width: 246; height: 66; radius: 18
                 color: copying.pressed ? "#39393d" : surface
                 Text {
                     anchors.centerIn: parent; font.pixelSize: 21; color: copying.enabled ? accent : "#85858f"
@@ -634,10 +635,18 @@ Item {
             }
             Rectangle {
                 objectName: "button5"
-                anchors.bottom: parent.bottom; anchors.bottomMargin: 92; x: 44+width; width: (parent.width-76)/2; height: 66; radius: 18
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 92; x: 290; width: 246; height: 66; radius: 18
                 color: musicTap.pressed ? "#39393d" : surface
                 Text { anchors.centerIn: parent; font.pixelSize: 21; color: !musicTap.enabled ? "#85858f" : oldMusic ? warning : accent; text: oldMusic ? "Music output: old way" : "Music output: media" }
                 MouseArea { id: musicTap; anchors.fill: parent; enabled: libraries!==1; onClicked: root.probe(oldMusic ? Action.MediaOutput : Action.LegacyOutput) }
+            }
+            Rectangle {
+                objectName: "button6"
+                anchors.bottom: parent.bottom; anchors.bottomMargin: 92; x: 548; width: parent.width-580; height: 66; radius: 18
+                property bool goes: hud && running===1
+                color: hudTap.pressed ? "#39393d" : surface
+                Text { anchors.centerIn: parent; font.pixelSize: 21; color: !hudTap.enabled ? "#85858f" : parent.goes ? "#ff716c" : accent; text: parent.goes ? "Stop HUD test" : "HUD test" }
+                MouseArea { id: hudTap; anchors.fill: parent; enabled: libraries!==1; onClicked: root.probe(Action.HudTest) }
             }
             Row {
                 anchors.bottom: parent.bottom; anchors.bottomMargin: 16; x: 32; spacing: 12

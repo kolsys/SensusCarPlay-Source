@@ -189,6 +189,7 @@ Some parts have licences of their own, all of them compatible: see [NOTICE.txt](
 | Sound, microphone, driver display, firewall layout, Bluetooth, build tools in `ihu/` | [SensusAndroidAutoPlus](https://github.com/aaayd/SensusAndroidAutoPlus), aaayd | GPL-3.0 |
 | `ihu/openihu/` | [OpenIHU](https://github.com/x119/OpenIHU), X119 | MIT ([LICENSE-sdk.txt](LICENSE-sdk.txt)) |
 | `host/`, `src/main.cpp`, `tools/` | sensus-apps, AYastrebov | MIT ([LICENSE-host.txt](LICENSE-host.txt)) |
+| Calls for the HUD test in `src/under.h` | [sensus-hud-research](https://github.com/elliotnash/sensus-hud-research), elliotnash | MIT ([LICENSE-hud.txt](LICENSE-hud.txt)) |
 | `third_party/bearssl/` | [BearSSL](https://bearssl.org), Thomas Pornin | MIT |
 
 ## Credits

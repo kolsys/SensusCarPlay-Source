@@ -123,7 +123,7 @@ static int mend() {
     begun=GetTickCount();
     ihu_log(L"[receiver] the last one is gone without its end: what it has left is put back");
     plane::begin(base);
-    if(quiet::lookUp()) { quiet::repair(); quiet::drop(); choice::begin(base); choice::keep(false); under::repair(); }
+    if(quiet::lookUp()) { quiet::repair(); quiet::drop(); choice::begin(base); choice::keep(false); cluster::home=base; under::repair(); under::finish(); }
     source::repair(base);
     ihu_log_end();
     CloseHandle(only);
@@ -175,7 +175,7 @@ static int work(bool byRadio) {
         for(int i=0;i<20 && e && !wall::engine && early() && !shared::area->stop;i++) { ihu_log(L"[receiver] the firewall is not there yet: %x",e); Sleep(3000); e=openWall(); }
         status.wall=e ? e : 1;
         night::prime(base);
-        cluster::home=base; quiet::silent=cluster::one(cluster::Song)==cluster::Silent; quiet::calm=cluster::one(cluster::Song)==1;
+        cluster::home=base; under::hud=&shared::area->hud; quiet::silent=cluster::one(cluster::Song)==cluster::Silent; quiet::calm=cluster::one(cluster::Song)==1;
         session::begin(status,boot::there(boot::in(base,L"tile-video")));
         hw::source={mapOver,mapPaused,mapPeek,mapPop,mapWant};
         finder::status=&status; finder::door=session::port[session::Control];
@@ -216,6 +216,7 @@ static int work(bool byRadio) {
             shared::area->status=status;
         }
         if(!leave) ihu_log(L"[receiver] stopped by the app");
+        shared::area->hud=0;
         finder::stop=call::stop=over=1; route::over=1; quiet::shown=0; present::over=1;
         session::finish();
         if(!dim::finished) dim::finished=1;

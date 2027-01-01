@@ -22,7 +22,7 @@ DOCS = ['docs/live-tile.md', 'docs/live-tile-setting.png', 'docs/live-tile-title
         ('setting', 'start', 'hotspot', 'iphone-wifi', 'bluetooth', 'pair-again', 'found', 'connected')]
 # What the copy of the source consists of
 FOLDERS = ['src', 'qml', 'tests', 'third_party', 'host', 'tools', 'ihu']
-FILES = ['build.py', 'icon.py', 'preview.py', 'app.conf', 'LICENSE', 'LICENSE-host.txt', 'LICENSE-sdk.txt', 'NOTICE.txt']
+FILES = ['build.py', 'icon.py', 'preview.py', 'app.conf', 'LICENSE', 'LICENSE-host.txt', 'LICENSE-sdk.txt', 'LICENSE-hud.txt', 'NOTICE.txt']
 
 
 def text(name):

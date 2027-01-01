@@ -163,11 +163,16 @@ for full, box in ((1, (10, 56, 748, 856)), (0, (10, 200, 748, 397))):
             calls.clear(); press('button4'); assert calls == ([] if state.get('running') == 1 else [action.CopyPrograms]), (name, calls)
             for old in (1, 0):
                 root.setProperty('oldMusic', old); QTest.qWait(20); calls.clear(); press('button5'); assert calls == [action.MediaOutput if old else action.LegacyOutput], (name, calls)
+            for hud in (1, 0):
+                root.setProperty('hud', hud); QTest.qWait(20); check_layout(); calls.clear(); press('button6'); assert calls == [action.HudTest], (name, calls)
+                assert any(t.property('text') == ('Stop HUD test' if hud and state.get('running') == 1 else 'HUD test') for t in find(root, 'button6').childItems()), name
+                for t in find(root, 'button6').childItems(): assert not t.property('text') or t.width() < find(root, 'button6').width()-8, (name, t.width())
+                if name == 'plug' and hud: view.grabWindow().save(str(base/'out/hud-test.png'))
             for step in range(1, 5):
                 root.setProperty('libraryCount', 61); root.setProperty('libraryDone', 12); root.setProperty('libraryKept', 60); root.setProperty('libraries', step); QTest.qWait(20)
                 check_layout()
                 if name == 'good': view.grabWindow().save(str(base/f'out/libraries-{step}.png'))
-                if step == 1: calls.clear(); [press(f'button{i}') for i in range(6)]; assert not calls, (name, calls)
+                if step == 1: calls.clear(); [press(f'button{i}') for i in range(7)]; assert not calls, (name, calls)
             root.setProperty('libraries', 0)
             for blue, step in [(1, 1), (1, 2), (1, 4)]+[(1, i) for i in (7, 8, 9)]+[(2, i) for i in range(1, 10)]+[(3, 2)] if name == 'start' else []:
                 root.setProperty('details', 1); root.setProperty('blue', blue); root.setProperty('blueStep', step); root.setProperty('far', 0 if blue == 2 and step < 9 else (0, 2, 7)[step % 3]); QTest.qWait(20)
@@ -180,7 +185,7 @@ for full, box in ((1, (10, 56, 748, 856)), (0, (10, 200, 748, 397))):
                 view.grabWindow().save(str(base/f'out/air-{name}.png'))
             root.setProperty('blue', 0)
             root.setProperty('wiped', 2); QTest.qWait(20)
-            for b in ('button0', 'button1', 'button2', 'button3', 'button4', 'button5'):
+            for b in ('button0', 'button1', 'button2', 'button3', 'button4', 'button5', 'button6'):
                 for t in find(root, b).childItems():
                     assert not t.property('text') or t.width() < find(root, b).width()-8, (name, t.property('text'), t.width())
             root.setProperty('wiped', 0)

@@ -15,6 +15,8 @@ var LegacyOutput = 10;
 var PhoneWifiOn = 11;
 var EnableWireless = 12;
 var DisableWireless = 13;
+// The test of the turn arrows (under.h)
+var HudTest = 23;
 
 var EnableLiveTile = 14;
 var DisableLiveTile = 15;

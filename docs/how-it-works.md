@@ -168,11 +168,20 @@ the two values at 0 through which it would then mute the car's music. The HMI ta
 **The song under the map** ([under.h](../src/under.h), since 1.0.20, only with **Always**). Where the car's navigation writes "Position" and the street, the HMI calls a function of `DIMManager.exe` through
 the shared memory `UI_FUNCDB_QUEUE_FUNCTION_nn`. We put the same call with title and artist, as the lines for directions, which have a picture on the left. So that no street flashes up in between, the HMI's own call is turned aside: in the program's table of
 functions its line gets the address of a function that only empties the call, and the real address stands in the free line 20, which only we call. What the HMI wanted to write stays readable. The last
-one is written again when the song goes, and directions of the car's navigation put everything back at once. All this happens only in the very program we know (addresses and sums), in memory only, and is
+one is written again when the song goes, and directions of the car's navigation put everything back at once. All this happens only in the two builds of the program we know (addresses and sums), in memory only, and is
 undone at the end, after a crash, and by the next start. The HMI writes there only when the street changes, so after ten seconds without a word from it the song does not wait any longer.
 What stood there before is then unknown: at the end the HMI gets the event `ReLoadingDimDisplay`, as after a lost connection to the display, and forgets what it wrote. It writes again only at a word
 from the navigation, which a parked car does not give, so `ICDTbTInfoUpdated` of `Guide` follows, every 0.4 s until it has written, six times at most. The HMI then has `DIMManager.exe` draw the road sign, and writes
 when that is done; but of a sign that is kept there already nothing is told. So function 14, which throws the kept ones away, is called before.
+
+**The HUD test** ([under.h](../src/under.h), the button on the page Test). The same call can show one of the car's own turn signs, on the windshield and on the driver display. Function 13 of `DIMManager.exe` has it draw a sign and keep it under a number. When it is
+drawn, a call of one word, `0x8000`, passes through the same memory. Then function 4 shows it, by the picture kinds `0x21`, `0x26`, `0x27` and `0x2a`, and function 15 forgets all signs up to a number. Ours are 1 to 3: the
+navigation's own had higher ones (2842 in one car), so they stay. This was found and driven by others (NOTICE.txt). Function 9 tells the kind of the HUD: 2, 4 and 5 are one. With any other answer the sign is asked for without its picture for the windshield
+(10) and for its lanes (12), and shown without the windshield's text, arrow and lanes. We send all this only to two builds: the one of 2020-08-19, whose code for it we have read (`drawing` in under.h), and the one of 2021-07-15, by the date of its file and the CRC-32 of its
+whole code. The program has to be server 14 as well: that number is in each call, and in an IHU 3.0 it is another program's.
+
+Seen in a car: one car only, with a HUD of kind 5, parked, the build of 2020-08-19. All three fixed arrows (straight on, right, left) were shown. Not tried in a car: this code with the build of 2021-07-15, a car without a HUD,
+and live turns from the phone, which the test does not do.
 
 `DIMManager.exe` takes the cover as a file, `data\cover-0` and `cover-1` by turns. It makes a PNG of 100 by 100 of any other kind, and passes a PNG on as it is. So we make that PNG ourselves ([thumb.h](../src/thumb.h)): 72 by 72
 and clear, with a cover of 52 by 52 at its right, 8 below the upper edge. The place grows with the picture; with 100 it was higher than with "Position". Without a cover it is clear all over, and the place stays as it is. The phone often gives an empty picture first; the right one

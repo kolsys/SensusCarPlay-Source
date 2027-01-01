@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
     shutil.copy(exe, pkg)
     shutil.copy(helper, pkg)
     shutil.copy(tester, pkg)
-    for name in ['LICENSE','LICENSE-host.txt','LICENSE-sdk.txt','NOTICE.txt']:
+    for name in ['LICENSE','LICENSE-host.txt','LICENSE-sdk.txt','LICENSE-hud.txt','NOTICE.txt']:
         shutil.copy(name,pkg/(name if name.endswith('.txt') else name+'.txt'))
     shutil.copy(br/'LICENSE.txt',pkg/'LICENSE-bearssl.txt')
     shutil.copy(op/'COPYING',pkg/'LICENSE-opus.txt')

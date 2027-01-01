@@ -197,6 +197,7 @@ public:
     const DWORD now=GetTickCount();
     if(running>1 || now-readAt<500) return;
     readAt=now;
+    { const int h=shared::area && shared::area->hud; if(h!=hud) { hud=h; set("hud",h); } }
     const check::Status s=shared::area ? shared::area->status : check::Status{};
     if(s.magic==check::Magic && (s.run!=seen.run || s.ms!=seen.ms || s.step!=seen.step)) {
       const bool first=!seen.magic;
@@ -206,7 +207,7 @@ public:
     if(running==1 && now-changedAt>15000) {
       state(3);
       // It cannot end its sound and the microphone any more, nor put back what it has changed on the driver display (mend() in receiver.cpp)
-      shared::hush();
+      shared::hush(); shared::area->hud=0;
       static wchar_t path[320],word[]=L"by-app mend";
       wsprintfW(path,L"%sSensusCarPlayReceiver.exe",g_dir);
       if(!ihu_spawn(path,word)) ihu_log(L"[host] nothing can be put back, error %u",GetLastError());
@@ -276,6 +277,7 @@ public:
     const int mute=shared::area ? (int)shared::area->soundError : 0;
     if(mute!=soundError) { soundError=mute; set("soundError",mute); }
   }
+  int hud=0;                                              // the test of the HUD runs (under.h)
   int mainError=0,touchWide=0,soundError=0;
   // CarPlay shall be seen: it was chosen on the driver display (reopen.h), or a phone has come
   unsigned fullSeen=0; DWORD fullAgain=0; bool phone=false;
@@ -374,6 +376,15 @@ public:
       voice::old=boot::there(file);
       ihu_log(L"[host] music goes %s",voice::old ? L"the old way" : L"to the output for media");
       set("oldMusic",voice::old);
+      return;
+    }
+    if(what==action::HudTest) {
+      // The test of the HUD, or its end. The receiver does it, also without an iPhone
+      if(!shared::area) return;
+      if(running==1 && shared::area->hud) { shared::area->hud=0; return; }
+      // Only the receiver: with Wireless CarPlay on, Connect would begin with Bluetooth and the car's hotspot as well
+      if(running!=1) { const bool air=wireless; wireless=false; onProbe(action::Connect); wireless=air; }
+      if(running==1) shared::area->hud=GetTickCount()|1;
       return;
     }
     if(what==action::SaveReport) { set("exported",saver::start() ? 4 : 3); return; }     // 4: it goes on
