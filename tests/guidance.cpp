@@ -247,6 +247,27 @@ static void testGuidanceDecoding() {
     guidance::fillTurn(t, true, 2100);
     assert(t.turn == turn1 && toU16(t.far) == u"1.0 km");
 
+    // The phone's own words for the distance, with its unit: they are written as they are; without them the metres again
+    Bytes rMi; addU8(rMi, 1, 1); addU32(rMi, 10, 483); addStr(rMi, 11, "0.3"); addU8(rMi, 12, 1); addU16(rMi, 13, 0);
+    feedNavMsg(seq, 0x5201, rMi, 2150);
+    guidance::fillTurn(t, true, 2150);
+    assert(t.turn == turn1 && toU16(t.far) == u"0.3 mi" && toU16(t.line) == u"0.3 mi Тверская");
+    Bytes rFt; addU8(rFt, 1, 1); addU32(rFt, 10, 61); addStr(rFt, 11, "200"); addU8(rFt, 12, 4); addU16(rFt, 13, 0);
+    feedNavMsg(seq, 0x5201, rFt, 2160);
+    guidance::fillTurn(t, true, 2160);
+    assert(toU16(t.far) == u"200 ft");
+    Bytes rOdd; addU8(rOdd, 1, 1); addU32(rOdd, 10, 61); addStr(rOdd, 11, "200"); addU8(rOdd, 12, 7); addU16(rOdd, 13, 0);   // a unit that is not known
+    feedNavMsg(seq, 0x5201, rOdd, 2170);
+    guidance::fillTurn(t, true, 2170);
+    assert(toU16(t.far) == u"60 m");
+    Bytes rNone; addU8(rNone, 1, 1); addU16(rNone, 13, 0);                                                                  // nothing about the distance: it stays
+    feedNavMsg(seq, 0x5201, rOdd, 2175); feedNavMsg(seq, 0x5201, rFt, 2180); feedNavMsg(seq, 0x5201, rNone, 2185);
+    guidance::fillTurn(t, true, 2185);
+    assert(toU16(t.far) == u"200 ft");
+    feedNavMsg(seq, 0x5201, r2, 2190);
+    guidance::fillTurn(t, true, 2190);
+    assert(t.turn == turn1 && toU16(t.far) == u"1.0 km");
+
     // Roundabout exit 2 with explicit angle -> turn number increments
     Bytes m1; addU16(m1, 1, 1); addU8(m1, 3, 29); addU8(m1, 8, 0); addU16(m1, 11, (uint16_t)(int16_t)-90);
     feedNavMsg(seq, 0x5202, m1, 2200);

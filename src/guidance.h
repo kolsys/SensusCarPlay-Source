@@ -54,6 +54,7 @@ static struct {
     int routeState;
     int current;
     long distRemaining, distToManeuver;
+    char far[32];                   // the distance to the turn as the phone writes it, with its unit; empty: only metres are known
     char app[64];
     Maneuver man[MaxManeuvers];
     bool hasLast;
@@ -158,10 +159,11 @@ static void forgetRoute() {
     nav.current = -1;
     nav.distRemaining = -1;
     nav.distToManeuver = -1;
+    nav.far[0] = 0;
     nav.activeSeen = false;
     nav.activeAt = 0;
 }
-static U routes, turns; static int stateTold;         // for the report: messages about the route and about turns, and the state that was told last
+static U routes, turns; static int stateTold, farTold;         // for the report: messages about the route and about turns, and the state that was told last
 static bool wireless, retold;          // the wireless CarPlay component is told in the identification; it was told a second time
 static void reset() {
     memset(&link, 0, sizeof link);
@@ -178,7 +180,7 @@ static void reset() {
 static void start(const u8 mac[6], U nowMs, bool air = false) {
     reset();
     memcpy(link.mac, mac, 6);
-    wireless = air; retold = false; routes = turns = 0; stateTold = -2;
+    wireless = air; retold = false; routes = turns = 0; stateTold = -2; farTold = -1;
     link.on = true;
     link.sent = 99;
     link.peerMost = 1500;
@@ -270,11 +272,14 @@ static void handleNav(U id, const u8 *body, U len, U nowMs) {
     if (id == 0x5201) {
         int state = -1, cur = -1;
         long rem = -1, to = -1;
-        char app[64] = {};
+        int unit = -1;
+        char app[64] = {}, text[24] = {};
         while (p.next()) {
             if (p.id == 1 && p.size >= 1 && p.size <= 4) state = (int)p.uval();
             else if (p.id == 7 && p.size >= 1 && p.size <= 4) rem = (long)p.uval();
             else if (p.id == 10 && p.size >= 1 && p.size <= 4) to = (long)p.uval();
+            else if (p.id == 11 && p.size) copyStr(text, sizeof text, p.at, p.size);
+            else if (p.id == 12 && p.size >= 1 && p.size <= 4) unit = (int)p.uval();
             else if (p.id == 13 && p.size >= 2) cur = (int)be16(p.at);
             else if (p.id == 19 && p.size) copyStr(app, sizeof app, p.at, p.size);
         }
@@ -289,6 +294,25 @@ static void handleNav(U id, const u8 *body, U len, U nowMs) {
         if (cur >= 0) nav.current = cur;
         if (rem >= 0) nav.distRemaining = rem;
         if (to >= 0) nav.distToManeuver = to;
+        // The phone writes the distance itself as its screen shows it, in miles and feet where the driver has chosen those; only the
+        // unit comes as a number (after the branch hud-wired by alecmeelan). Without its words the metres are written, as before.
+        if (to >= 0 || text[0]) {
+            static const char *const units[] = {"km", "mi", "m", "yd", "ft"};
+            const bool written = to && text[0] && unit >= 0 && unit < 5;
+            nav.far[0] = 0;
+            if (written) {
+                U at = (U)strlen(text);
+                memcpy(nav.far, text, at);
+                nav.far[at++] = ' ';
+                for (const char *u = units[unit]; *u; u++) nav.far[at++] = *u;
+                nav.far[at] = 0;
+            }
+            if (farTold != (written ? unit : 9)) {
+                farTold = written ? unit : 9;
+                if (written) ihu_log(L"[guidance] the phone writes the distance itself, unit %d (0 km, 1 mi, 2 m, 3 yd, 4 ft)", unit);
+                else ihu_log(L"[guidance] the phone gives the distance in metres only (its own words: %d, unit %d)", text[0] != 0, unit);
+            }
+        }
     } else {
         if (!turns++) ihu_log(L"[guidance] the first message about a turn");
         int idx = -1, type = -1, side = -1, angle = NoAngle;
@@ -574,7 +598,8 @@ static void fillTurn(hud_turn &t, bool enabled, U nowMs) {
         if (!t.arrow) { t.symbol = t.direction = t.keep_left = t.link = t.plot = t.route = 0; }
         copyStr(road, sizeof road, (const u8 *)m->road, (U)strlen(m->road));
     }
-    formatFar(nav.distToManeuver, far, sizeof far);
+    if (nav.far[0]) copyStr(far, sizeof far, (const u8 *)nav.far, (U)strlen(nav.far));
+    else formatFar(nav.distToManeuver, far, sizeof far);
     U at = 0;
     auto add = [&](const char *s) {
         if (!s[0]) return;
