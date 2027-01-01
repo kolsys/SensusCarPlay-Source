@@ -56,6 +56,7 @@ static void *f_make(void *p) { return p; } static std::vector<std::wstring> bell
 static int f_lock(const void*,unsigned) { assert(!locked); locked=true; return 1; } static void f_unlock(const void*) { locked=false; serve(); } static void f_ring(const void *b) { if(b==tiles::bell) return; assert(locked); if(b==under::bell[0]) waits=false; if(q[3]==1) rung=true; }
 // The place on the display, as TbTArea reads it: kinds, alignment and texts of its lines
 static std::string shown; static bool deaf; static unsigned hudStatus=5; static int thrown; static std::map<unsigned,std::pair<unsigned,unsigned>> signs; static unsigned signalAt; static bool mute,slow; static int asks_; static std::map<unsigned,std::string> lines;    // by their kind: they stand until a call takes them away
+static bool live_; static std::vector<unsigned> drew;      // the phone's turns: the words of the last request to draw
 static std::string text(const unsigned *w) { std::string s; for(unsigned i=0;i<w[0];i++) s+=(char)(w[1+i/2]>>(i%2*16)); return s; }
 // The car's signs: which way, and when it is drawn. Then a word passes by. One that is not drawn is not shown, and all stays as it is
 static void signal_() { if(signalAt && clock_>=signalAt && !locked && !q[3]) { signalAt=0; if(!mute) { q[1]=q[2]=0; q[4]=0x8000; } } }
@@ -78,7 +79,8 @@ static void serve() {
         // Without a HUD the same but for its picture and that of its lanes
         if(hudStatus!=5) { assert(q[5+1]==2 && !q[5+4] && !q[5+52] && q[5+84]==1 && !q[5+86]); q[5+1]=3; q[5+4]=10; q[5+52]=1; q[5+84]=2; q[5+86]=12; }
         unsigned s=0x811c9dc5; for(unsigned i=5;i<4+q[1]/4;i++) s=(s^q[i])*0x01000193u;
-        const unsigned n=q[5+67],d=q[5+75]; assert(q[1]==363*4 && n>=1 && n<=3 && s==(n==1 ? 0x7b259b5 : n==2 ? 0xc5809a5e : 0x996d0e1d)); assert(marked);
+        const unsigned n=q[5+67],d=q[5+75]; assert(q[1]==363*4 && n>=1 && n<=3 && marked);
+        if(live_) drew.assign(q+5,q+5+362); else assert(s==(n==1 ? 0x7b259b5 : n==2 ? 0xc5809a5e : 0x996d0e1d));      // a turn of the phone's route is looked at below
         if(!slow) signs[n]={d,clock_+600}; signalAt=clock_+600; memmove(q+4,q+6,361*4); q[1]=361*4; q[2]=0; q[3]=4; return;
     }
     if(to==0x170b8) { assert(q[1]==8); for(auto i=signs.begin();i!=signs.end();) i=i->first<=q[5] ? signs.erase(i) : ++i; q[1]=q[2]=0; q[3]=4; return; } if(to==0x17090) { assert(q[1]==4); ++thrown; signs.clear(); q[1]=q[2]=0; q[3]=4; return; } if(to==0x16964) { assert(q[1]==4); q[4]=hudStatus; q[1]=4; q[2]=0; q[3]=4; return; } if(to==0x17764) area(); else { assert(to==Empty); q[1]=q[2]=0; }
@@ -190,6 +192,48 @@ int main() {
       for(unsigned k:{1,0,3}) { hudStatus=k; asks_=0; tap=clock_|1; for(int i=1;i<=3;i++) { std::string t=turn(i); t.resize(t.size()-16); until(t,16000); } while(tap) go(1); go(8); assert(own() && none() && asks_==9); go(100); asked(); }
       hudStatus=~0u; tap=clock_|1; { const int n=shows; go(400); assert(!tap && shows==n && own()); hudStatus=5; tap=(clock_-50000)|1; go(3); assert(!tap && shows==n);
         for(auto &d:under::drawing) { go(100); mem[d.at+8]^=1; tap=clock_|1; go(200); assert(!tap && shows==n && own() && !marked); mem[d.at+8]^=1; } }
+      // ---- the turns of the phone's route, if chosen: the same calls as the test. A right turn is word for word the test's second sign
+      { static volatile unsigned chosen=1; static hud_turn now_; static bool leads_; const std::string was=said; said="";
+        auto put=[](hud_char *to,const std::string &t){ for(size_t i=0;i<t.size();i++) to[i]=(hud_char)t[i]; };
+        auto set=[&](unsigned number,int arrow,int symbol,int direction,int route,int plot,const char *label,const char *far,const char *road){
+            memset(&now_,0,sizeof now_); now_.turn=number; now_.arrow=arrow; now_.symbol=symbol; now_.direction=direction; now_.route=route; now_.link=19; now_.plot=plot;
+            put(now_.label,label); put(now_.far,far); put(now_.road,road); put(now_.line,(*label ? std::string(label)+" " : std::string())+far+" "+road); };
+        auto clean=[&]{ return own() && !marked && !under::lit && signs.empty() && shown.find("turn")==shown.npos; };
+        under::guided=&chosen; under::turns=[](hud_turn &to,unsigned){ to=now_; to.active=leads_; return leads_; }; live_=true; asked();
+        set(1,1,1,2,4,1,"","300 m","Main"); leads_=true; clock_+=5000; until("turn 2: 300 m/Main/300 m Main/",16000);
+        assert(marked && !own() && signs.size()==1 && count("the status is 5")==1 && count("asked to draw sign 1:")==1 && count("the car says that it is drawn")==1);
+        { auto w=drew; assert(w.size()==362 && w[67]==1); w[67]=2; unsigned sum_=0x811c9dc5; for(unsigned x:w) sum_=(sum_^x)*0x01000193u; assert(sum_==0xc5809a5e); }
+        // The distance changes: other words under the same sign, written three times, and then no more
+        { const int n=asks_; set(1,1,1,2,4,1,"","200 m","Main"); until("turn 2: 200 m/Main/200 m Main/",2000); go(80); assert(signs.size()==1 && count("asked to draw")==1 && asks_-n==3); }
+        // Another turn: another sign, here with the car's numbers for a roundabout. The old one stands until the new one is drawn
+        set(2,1,16,6,9,12,"Roundabout","150 m","Ring"); until("turn 6: Roundabout/150 m/Ring/Roundabout 150 m Ring/",3000);
+        assert(signs.size()==2 && drew[67]==2 && drew[69]==16 && drew[71]==9 && !drew[73] && drew[75]==6 && drew[76]==19 && drew[77]==12);
+        set(3,1,1,6,12,1,"","90 m","Left St"); until("turn 6: 90 m/Left St/90 m Left St/",3000); assert(signs.size()==3 && drew[67]==3 && drew[69]==1 && drew[77]==1);
+        // A fourth: the lines go, the three are forgotten, and it is the first again. Here a turn back where one drives on the left
+        { const size_t n=display.size(); set(4,1,2,0,0,1,"","50 m","Back"); now_.keep_left=1; until("turn 0: 50 m/Back/50 m Back/",4000); bool empty=false; for(size_t i=n;i<display.size();i++) empty=empty || display[i]=="/1 /1 ";
+          assert(empty && signs.size()==1 && drew[67]==1 && drew[69]==2 && drew[73]==1 && count("asked to draw sign 1:")==2); }
+        // A turn the car has no sign for: nothing of ours stands, and the sign is kept for the next
+        set(5,0,0,0,0,0,"","40 m","X"); until("/1 /1 ",2000); go(60); assert(marked && signs.size()==1 && shown=="/1 /1 ");
+        set(6,1,1,2,4,1,"","30 m","Yard"); until("turn 2: 30 m/Yard/30 m Yard/",3000); assert(signs.size()==2);
+        // The phone leads no more: all is taken away, and the HMI is asked to write anew
+        asked(); leads_=false; go(20); assert(clean() && asked() && count("the phone leads no more")==1); hmi(0,{"Position","A","#",""}); go(100); assert(shown=="Position/3 A/4 #/5* " && !under::program);
+        // The car's own directions come: ours go at once and theirs stand there whole
+        leads_=true; clock_+=5000; until("turn 2: 30 m/Yard/30 m Yard/",16000); hmi(1,{"300 m","Left","#","a","b","c","d","e","f","g"}); go(8);
+        assert(own() && !marked && signs.empty() && !under::live && !shown.find("way:300 m/3 Left/4 #/5* a/6") && shown.find("turn")==shown.npos && count("the car's own directions have come")==1);
+        leads_=false; go(100); hmi(0,{"Position","A","#",""}); go(100); assert(!under::program);
+        // The setting is turned off on the way, or the test is wanted: the same end, and the test begins from a clean place
+        leads_=true; clock_+=5000; until("turn 2: 30 m/Yard/30 m Yard/",16000); chosen=0; go(20); assert(clean()); chosen=1; until("turn 2: 30 m/Yard/30 m Yard/",16000);
+        live_=false; tap=clock_|1; until(turn(1),16000); assert(signs.size()==1 && !under::live); tap=0; go(20); assert(clean()); live_=true; until("turn 2: 30 m/Yard/30 m Yard/",16000); leads_=false; go(20); assert(clean()); go(100);
+        // No HUD: only the driver display, without the line of the windshield
+        hudStatus=3; leads_=true; clock_+=5000; until("turn 2: 30 m/Yard/",16000); assert(count("the status is 3")==1); leads_=false; go(20); assert(clean()); hudStatus=5; go(100);
+        // The display does not take the call: three times, then no more before the phone leads anew
+        { const std::string before=said; said=""; leads_=true; clock_+=5000; deaf=true; for(int i=0;i<900 && !under::spent;i++) go(1);
+          assert(under::spent && !under::live && count("a call was not taken in a second, taken back")==3 && count("the phone's turns: the driver display does not take it")==1 && !marked && !q[3]);
+          deaf=false; go(300); assert(!under::live && own() && signs.empty()); leads_=false; go(100); assert(!under::spent); said=before+said; }
+        // The receiver ends on the way
+        leads_=true; clock_+=5000; until("turn 2: 30 m/Yard/30 m Yard/",16000); under::finish(); assert(clean() && !under::program && !under::guided);
+        for(const char *t:{"Main","Ring","Left St","Back","Yard","Roundabout","300 m"}) assert(said.find(t)==said.npos);
+        leads_=false; under::turns=0; live_=false; under::untaken=0; said=was+said; }
       under::hud=0; cluster::home=0; asked(); lines.clear(); program_(); }
     // The other build is known as well, and does all the same; one of them with a sum of the other is not
     auto look=[&]{ under::never=false; under::findAt=0; said=""; go(100); }; auto told=[&](const char *t){ return said.find(t)!=said.npos; }; const std::string all=said;

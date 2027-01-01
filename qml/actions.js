@@ -15,7 +15,9 @@ var LegacyOutput = 10;
 var PhoneWifiOn = 11;
 var EnableWireless = 12;
 var DisableWireless = 13;
-// The test of the turn arrows (under.h)
+// The iPhone's turns on the driver display and the windshield (guidance.h, under.h), and the test of the arrows
+var EnableTurns = 16;
+var DisableTurns = 17;
 var HudTest = 23;
 
 var EnableLiveTile = 14;

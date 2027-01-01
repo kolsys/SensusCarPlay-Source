@@ -227,6 +227,7 @@ Item {
     property int theme: 0                                 // CarPlay: auto, light, dark
     property int autoStart: 0
     property int oldMusic: 0                             // music goes the way it did before 1.0.7
+    property int hudGuidance: 0                          // the iPhone's turns go to the driver display and the windshield (under.h)
     property int autoFailed: 0                           // 1 it could not be changed, 2 it went off by itself
     property bool big: !!full || !nativeHost
     property int page: 0                                 // 0 the first screen, 1 settings, 2 test, 3 driver display
@@ -582,6 +583,17 @@ Item {
                             MouseArea { id: songTap; anchors.fill: parent; enabled: libraries!==1; onClicked: root.probe(Action.Song+modelData) }
                         }
                     }
+                }
+                Rectangle {
+                    objectName: "mapTurns"
+                    width: parent.width; height: 70; radius: 22; color: surface; opacity: libraries===1 ? 0.5 : 1
+                    Text { x: 22; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 24; color: "white"; text: "Turns from the iPhone (experimental)" }
+                    Rectangle {
+                        anchors.right: parent.right; anchors.rightMargin: 24; y: 7; width: 98; height: 56; radius: 28
+                        color: hudGuidance ? positive : "#525257"
+                        Rectangle { x: hudGuidance ? 46 : 4; y: 4; width: 48; height: 48; radius: 24; color: "white" }
+                    }
+                    MouseArea { anchors.fill: parent; enabled: libraries!==1; onClicked: root.probe(hudGuidance ? Action.DisableTurns : Action.EnableTurns) }
                 }
                 Text {
                     objectName: "mapWords"

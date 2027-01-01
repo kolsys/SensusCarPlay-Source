@@ -15,10 +15,11 @@
 #include "speech.h"
 #include "music.h"
 #include "cluster.h"
+#include "guidance.h"
 namespace session {
 using sock::S; using sock::None; using sock::Address;
 using plist::Big; using plist::Ref; using plist::Node;
-enum : unsigned { Control=0, Events, Screen, Map, Clock, Alive, Sound, Doors=Sound+6 };
+enum : unsigned { Control=0, Events, Screen, Map, Tunnel, Clock, Alive, Sound, Doors=Sound+6 };
 static S door[Doors];
 static unsigned port[Doors];
 static check::Status *status;
@@ -356,6 +357,29 @@ static bool answer(S to,pairing::Cipher &c,const Request &r,unsigned code,const 
 }
 static struct { S line; pairing::Cipher c; u8 box[32768],plain[65536]; unsigned n,pn,cseq,theme; u8 shared[32]; bool wanted,stuck; } events;     // stuck: the phone does not read any more
 static void endEvents() { sock::close(events.line); events.line=None; events.n=events.pn=0; events.c.on=false; events.wanted=events.stuck=false; }
+static struct {
+    S line; bool wanted; pairing::Cipher c; u8 box[32768],plain[65536]; unsigned n,pn;
+    void end() { sock::close(line); line=None; wanted=false; n=pn=0; c.on=false; }
+    void begin(const u8 *shared,const char *seed) {
+        char salt[64]="DataStream-Salt";
+        unsigned k=15;
+        for(;*seed && k<63;) salt[k++]=*seed++;
+        salt[k]=0;
+        end();
+        pairing::derive(c.read,shared,32,salt,"DataStream-Output-Encryption-Key");
+        c.in=0; c.on=true; wanted=true; n=pn=0;
+    }
+    void read() {
+        if(sizeof box==n) { end(); return; }
+        const int got=sock::receive(line,box+n,sizeof box-n);
+        if(got<=0) { ihu_log(L"[guidance] tunnel closed by the phone"); end(); return; }
+        n+=(unsigned)got; heard=GetTickCount();
+        if(!c.open(box,n,plain,pn,sizeof plain) || !guidance::feedComm(plain,pn,heard)) {
+            ihu_log(L"[guidance] tunnel stream invalid");
+            end();
+        }
+    }
+} tunnel;
 // On the events socket an iPhone may omit CSeq. Count every POST, including
 // HID and key frames. Keep timed-out slots for late replies. If the queue fills,
 // trust only explicit numbers until the next connection.
@@ -763,7 +787,7 @@ static void endSession() {
     owner=0;
     resize.reset();
     status->now=0;
-    screen[0].end(); screen[1].end(); endEvents();
+    screen[0].end(); screen[1].end(); tunnel.end(); guidance::reset(); endEvents();
     for(Sounds &s:sounds) if(&s!=Sounds::front) s.end();      // the one that is heard goes last, or the next would begin
     if(Sounds::front) Sounds::front->end();
     status->soundKind=0;
@@ -842,6 +866,21 @@ bool Line::session(const Request &r) {
                 Node *n=w.add(all,w.dict());
                 w.set(n,"type",type); w.set(n,"dataPort",port[Sound+2*k]); w.set(n,"controlPort",port[Sound+2*k+1]);
                 w.set(n,"streamConnectionID",w.number(o.id));
+            } else if(type==130) {
+                char uuid[48]={};
+                Big seedVal=0;
+                const bool wantHud=shared::area && shared::area->hudWanted;
+                const bool okUuid=p.text(p.get(s,"clientTypeUUID"),uuid,sizeof uuid) && sameWord(uuid,plist::length(uuid),guidance::ClientUuid);
+                const bool okSeed=p.number(p.get(s,"seed"),seedVal);
+                if(wantHud && okUuid && okSeed) {
+                    char seed[24];
+                    idText(p,p.get(s,"seed"),seed);
+                    tunnel.begin(verify.shared,seed);
+                    Node *o=w.add(all,w.dict());
+                    w.set(o,"type",130u); w.set(o,"streamID",1u); w.set(o,"dataPort",port[Tunnel]);
+                    if(connection.at) { Big cid=0; if(p.number(connection,cid)) w.set(o,"streamConnectionID",w.number(cid)); }
+                    ihu_log(L"[guidance] stream 130 accepted on port %u",port[Tunnel]);
+                } else ihu_log(L"[session] stream 130 is not known here");
             } else ihu_log(L"[session] stream %u is not known here",type);
         }
         return list(r,out);
@@ -868,6 +907,7 @@ bool Line::session(const Request &r) {
     if(alive) w.set(out,"keepAlivePort",port[Alive]);
     Node *f=w.set(out,"enabledFeatures",w.array());
     w.add(f,w.text("viewAreas")); w.add(f,w.text("altScreen"));
+    if(shared::area && shared::area->hudWanted) w.add(f,w.text("iAPChannel"));
     ihu_log(L"[session] set up: clock %u, keep-alive %u, second screen %u",time!=0,alive,second);
     return list(r,out);
 }
@@ -901,6 +941,7 @@ bool Line::handle(const Request &r) {
             ihu_log(L"[session] the phone ends stream %u",type);
             if(type==110 || type==111) screen[type-110].end();
             else if(type>=100 && type<=102) { sounds[type-100].end(); if(!Sounds::front) status->soundKind=0; }
+            else if(type==130) { tunnel.end(); guidance::reset(); }
         }
         if(!streams.at && owner==this) { endSession(); ++status->ended; }
         return answer(line,c,r,200,0,0,0);
@@ -953,6 +994,15 @@ bool Line::handle(const Request &r) {
         if(plist::length(t)==12 && !memcmp(t,"modesChanged",12)) {                  // whose is what now: 1 the phone's, 2 ours
             const Ref all=p.get(p.get(p.root(),"params"),"resources");
             for(unsigned i=0;i<p.items(all) && i<4;i++) { const Ref o=p.item(all,i); ihu_log(L"[control]   of the %s: %u, for good %u",p.small(p.get(o,"resourceID"))==2 ? L"sound" : L"screen",p.small(p.get(o,"entity")),p.small(p.get(o,"permanentEntity"))); }
+            const Ref states=p.get(p.get(p.root(),"params"),"appStates");
+            for(unsigned i=0;i<p.items(states) && i<8;i++) {
+                const Ref o=p.item(states,i);
+                if(p.small(p.get(o,"appStateID"))==3) {
+                    const bool on=p.small(p.get(o,"entity"))==1;
+                    guidance::setTurnByTurn(on);
+                    ihu_log(L"[guidance] CarPlay turn-by-turn: %u",(unsigned)on);
+                }
+            }
         }
         // Said at the beginning and at the end of a voice, whose stream stays for two seconds more (voice.h)
         if(plist::length(t)==9 && !memcmp(t,"duckAudio",9)) {
@@ -1006,16 +1056,17 @@ static void begin(check::Status &s,bool tile=false) {
     for(unsigned i=Sound;i<Doors;i++) sock::room(door[i]);
     for(Stream &t:screen) t.line=None;
     events.line=None;
+    tunnel.line=None; tunnel.wanted=false; guidance::reset();
     screen[0].pictures=&s.main; screen[0].w=&s.mainWidth; screen[0].h=&s.mainHeight;
     screen[1].pictures=&s.map; screen[1].w=&s.mapWidth; screen[1].h=&s.mapHeight; screen[1].map=true;
     makeMac();
 }
 static void step(unsigned ms) {
-    enum { Lines=3, Count=Doors+Lines+4 };
+    enum { Lines=3, Count=Doors+Lines+5 };
     S list[Count]; u8 ready[Count];
     for(unsigned i=0;i<Doors;i++) list[i]=door[i];
     for(unsigned i=0;i<Lines;i++) list[Doors+i]=lines[i].line;
-    list[Doors+3]=events.line; list[Doors+4]=screen[0].line; list[Doors+5]=screen[1].line; list[Doors+6]=way::line;
+    list[Doors+3]=events.line; list[Doors+4]=screen[0].line; list[Doors+5]=screen[1].line; list[Doors+6]=way::line; list[Doors+7]=tunnel.line;
     const int n=sock::wait(list,Count,ready,ms);
     if(n<0) { ihu_log(L"[net] waiting: %d",sock::fault()); Sleep(200); }
     const unsigned t=GetTickCount();
@@ -1035,6 +1086,14 @@ static void step(unsigned ms) {
         updateTheme();
         owner_();
         sounds[0].speak(door[Sound]);
+        guidance::tick(t);
+        const u8 *gp=0; unsigned gn=0;
+        while(guidance::popOut(gp,gn)) {
+            w.clear();
+            Node *d=w.dict();
+            w.set(d,"data",w.data(gp,gn));
+            command("iAPSendMessage",d);
+        }
         unsigned *want[2]={&shared::area->wantMain,&wantMap};
         for(unsigned i=0;i<2;i++) if(screen[i].line!=None && *want[i] && t-keyAt[i]>1000) { *want[i]=0; keyAt[i]=t; wholePicture(i?MapId:MainId); }
     } else { if(resize.pending || resize.early) resize.reset(shared::Unknown); fingersDone=shared::area->fingers; keysDone=shared::area->keys; talksDone=shared::talks; takenSeen=shared::area->taken; returnedSeen=shared::area->returned; sound_=Theirs; }
@@ -1046,6 +1105,7 @@ static void step(unsigned ms) {
     for(unsigned i=0;i<Lines;i++) if(ready[Doors+i] && lines[i].line==list[Doors+i]) lines[i].read();
     if(ready[Doors+3] && events.line==list[Doors+3]) onEvents();
     for(unsigned i=0;i<2;i++) if(ready[Doors+4+i] && screen[i].line==list[Doors+4+i]) screen[i].read();
+    if(ready[Doors+7] && tunnel.line==list[Doors+7]) tunnel.read();
     resize.step(); // read waiting replies and the first picture before acting
     if(ready[Clock]) onTime(door[Clock]);
     if(ready[Doors+6] && way::line!=None && way::line==list[Doors+6]) onTime(way::line);
@@ -1057,7 +1117,7 @@ static void step(unsigned ms) {
         // What else has come in the meantime, or the radio throws it away
         if(sock::wait(&door[i],1,&ready[i],0)<=0) break;
     }
-    for(unsigned i=Control;i<=Map;i++) {
+    for(unsigned i=Control;i<=Tunnel;i++) {
         if(!ready[i]) continue;
         Address from;
         const S s=sock::accept(door[i],from);
@@ -1077,6 +1137,11 @@ static void step(unsigned ms) {
             events.c.begin(events.shared,"Events-Salt","Events-Read-Encryption-Key","Events-Write-Encryption-Key");
             status->events=1;
             ihu_log(L"[events] open");
+        } else if(i==Tunnel) {
+            if(!tunnel.wanted || tunnel.line!=None) { sock::close(s); continue; }
+            tunnel.line=s; tunnel.n=tunnel.pn=0;
+            ihu_log(L"[guidance] tunnel open");
+            guidance::start(pairing::me.mac,GetTickCount(),sock::four);
         } else {
             Stream &t2=screen[i-Screen];
             if(!t2.wanted || t2.line!=None) { sock::close(s); continue; }

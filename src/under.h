@@ -19,6 +19,7 @@
 // DIMManager.exe has drawn the road sign, which is told of a new one only: so the ones that are kept there are thrown away before (Forget).
 // No text is in the report, neither the street nor the song.
 #include "thumb.h"
+#include "turn.h"
 namespace under {
 enum : unsigned { Table=0xbe878, Area=4, Draw=13, Forget=14, ForgetTo=15, Spare=20, Entry=0x17764, EntryEnd=0x178a4,
     Known=0xbd670, Push=0x89a8, Clear=0x86a8,             // a place that holds the address of the radio's function Push, and where both are in their library
@@ -53,6 +54,13 @@ static unsigned stage,dueAt;                              // 0: no test; which s
 static bool lit;                                          // its lines may stand on the windshield, or its signs be kept
 static bool draws,first;                                  // the way this build draws is known (drawing[], exact()); it is the first of the builds
 static unsigned untaken;                                  // calls in a row that were put and not taken
+// The turns of the phone's route (guide(), below)
+static bool (*turns)(hud_turn&,unsigned);                 // the next turn, as guidance.h has it of the phone; false: the phone does not lead the way
+static volatile unsigned *guided;                         // the setting, in shared.h
+static unsigned live;                                     // 0: they are not shown; 1: how the HUD is has to be asked first; 2: they are shown
+static bool spent;                                        // it did not work: not again before the phone leads anew
+static hud_turn next;                                     // what the phone wants to be seen now
+static unsigned restAt;                                    // when the car's own directions came in between
 static bool get(unsigned at,void *to,unsigned n) { DWORD got=0; return quiet::readOf(program,(const void*)(size_t)at,to,n,&got) && got==n; }
 static bool set(unsigned slot,unsigned v) { DWORD n=0; return quiet::writeOf(program,(void*)(size_t)(Table+slot*4),&v,4,&n) && n==4; }
 static void drop() { if(program) CloseHandle(program); program=0; way=0; aside=0; have=standing=false; }
@@ -245,7 +253,11 @@ static void song(Words &to,const wchar_t *title,const wchar_t *artist,const wcha
 // what the HMI itself was seen to ask for, without lanes: five things, each with a 1 before it. Layout, words and the order of the calls are from
 // SensusAndroidAutoPlus (pull requests 50 and 60) and sensus-hud-research, who drove with them; see NOTICE.txt. The pictures of the sign are from word 2
 // on, 1 and 7 for the driver display and 10 for the windshield, their number before them, and for each a 1 from word 50 on; those of the lanes from word 85 on, 6 and 12, their number before them. up: there is a windshield display
-static void sign(Words &to,unsigned number,unsigned direction,bool up) {
+// of: a turn of the phone's route, with the car's numbers for its sign (guidance.h). They stand where the test has its own: the symbol where it has 1,
+// where the way leads where it has twice the direction, then the side one drives on, the direction, and the way in and the kind of drawing where it has
+// 19 and 1. Which word is which was seen by laying the test's words beside the same call as SensusAndroidAutoPlus makes it inside the program; in a car
+// only the three arrows of the test were seen, so every other sign, a roundabout, a turn back, an exit, the destination, is tried here first.
+static void sign(Words &to,unsigned number,unsigned direction,bool up,const hud_turn *of=0) {
     static const struct { unsigned at,many,v; } runs[]={{0,1,1},{1,1,3},{2,1,1},{3,1,7},{4,1,10},{50,3,1},{66,1,1},{68,1,~0u},{69,1,1},{72,1,1},{76,1,19},{77,1,1},{78,1,~0u},{81,1,15},{82,1,19},
         {83,1,1},{84,1,2},{85,1,6},{86,1,12},{133,2,1},{149,1,1},{150,1,5},{166,1,1},{182,1,0x7fffffff},{183,9,255},{193,2,32767},{195,1,~0u},{196,1,0x7fffffff},{197,6,255},{203,1,0x7fffffff},{204,6,255},
         {212,1,1},{213,1,5},{229,1,1},{258,1,1},{259,1,288},{260,1,85},{275,1,1}};
@@ -253,6 +265,7 @@ static void sign(Words &to,unsigned number,unsigned direction,bool up) {
     for(auto &r:runs) for(unsigned i=0;i<r.many;i++) to.w[r.at+i]=r.v;
     if(!up) { to.w[1]=2; to.w[84]=1; to.w[4]=to.w[52]=to.w[86]=0; }
     to.w[67]=number; to.w[71]=direction*2; to.w[75]=direction;
+    if(of) { to.w[69]=(unsigned)of->symbol; to.w[71]=(unsigned)of->route; to.w[73]=of->keep_left!=0; to.w[75]=(unsigned)of->direction; to.w[76]=(unsigned)of->link; to.w[77]=(unsigned)of->plot; }
     to.n=362;
 }
 // ---- the calls, all under the lock that the HMI takes as well
@@ -453,30 +466,98 @@ static void trial(unsigned t) {
     if(untaken>=Fails) stop(L"the driver display does not take it");
     else if(++busy>Tries) stop(L"the way to the driver display stays busy");
 }
+// ---- the turns of the phone's route (guidance.h), if chosen: shown as the test shows its own. The car is asked to draw the sign, says when it has, and is
+// asked to show it with the words. Another sign only when the picture is another one: the words, the distance above all, change under the same sign.
+// Three signs of ours the car keeps, as in the test; before a fourth the lines are taken away and all three forgotten, which leaves the place empty for
+// about a second. It ends as the test does: when the phone leads no more, when the car's own directions come, or with the receiver.
+// No word of a turn is in the report.
+enum : unsigned { Each=500, Rest=30000 };                 // ms between two writings of the words; for so long the car's own directions are left alone before it is looked again
+static void quit(const wchar_t *why) {
+    ihu_log(L"[under] the phone's turns: %s",why);
+    live=0; spent=true; busy=0;
+}
+static void guide(unsigned t) {
+    static Words m; static const Words none={},ours={1,{Signs}};
+    static unsigned number,pic,pending,askedAt,times,key,told; static bool up;       // number: the last of our signs; pic: the turn it shows, once it is drawn; pending: the turn that is being drawn; key: the words that stand
+    if((int)(t-dueAt)<0) return;
+    const unsigned failed=untaken; unsigned pause=0; bool good=true;
+    if(live==1) {
+        unsigned status=~0u;
+        good=call(Status,none,&status);
+        if(good && status>0xff) { quit(L"the status of the HUD cannot be read"); return; }
+        if(good) { up=status==2 || status==4 || status==5; number=pic=pending=key=times=told=0; live=2; ihu_log(L"[under] the phone's turns: the status is %d (2, 4 or 5: with a HUD, else only the driver display)",(int)status); }
+    } else {
+        if(!aside && !divert()) return;
+        const hud_turn &n=next;
+        if(pending) {
+            const bool said=way[4]==Drawn && !way[3];
+            if(!said && (int)(t-askedAt)<(int)Wait) return;
+            if(told<60) ihu_log(L"[under] the phone's turns: sign %u after %u ms, %s",number,t-askedAt,said ? L"the car says that it is drawn" : L"no word that it is drawn: it is to be shown all the same");
+            pic=pending; pending=0; key=times=0;
+        }
+        auto clear=[&]{ nothing(m); m.w[Head+1]=Way; good=call(Spare,m); if(good) { standing=false; key=times=0; } };
+        if(n.arrow && n.turn!=pic) {
+            if(number>=Signs) {
+                // All three are in use. The lines first, for they show one of them
+                if(standing) clear();
+                else { good=call(ForgetTo,ours); if(good) number=pic=0; }
+            } else {
+                sign(m,number+1,0,up,&n);
+                if(!lit) light(true);                     // first: whatever happens then, it is taken away
+                good=call(Draw,m);
+                if(good) { ++number; pending=n.turn; askedAt=t; if(told<60) { ++told; ihu_log(L"[under] the phone's turns: the car is asked to draw sign %u: symbol %d, direction %d, leads to %d, drawn as %d",number,n.symbol,n.direction,n.route,n.plot); } }
+            }
+        } else if(!n.arrow) {
+            // A turn that the car has no sign for: nothing of ours stands meanwhile
+            if(standing) clear();
+        } else {
+            static wchar_t label[32],far[32],road[64],line[128]; unsigned k=0x811c9dc5^number;
+            auto take=[&](wchar_t *to,const hud_char *from,unsigned room) { unsigned i=0; for(;i+1<room && from[i];i++) { to[i]=(wchar_t)from[i]; k=(k^from[i])*0x01000193u; } to[i]=0; k=(k^0xffffu)*0x01000193u; };
+            take(label,n.label,32); take(far,n.far,32); take(road,n.road,64); take(line,n.line,128);
+            // Three times, as in the test: the word may have been for another picture. Then only when the words are others
+            if(k==key && times>=3) return;
+            song(m,label,road,L"",far,up ? line : L"",number);
+            good=call(Spare,m);
+            if(good) { standing=true; times=k==key ? times+1 : 1; key=k; pause=times<3 ? Again : Each; }
+        }
+    }
+    if(good) { busy=0; dueAt=t+pause; return; }
+    if(untaken!=failed) ihu_log(L"[under] the phone's turns: a call was not taken in a second, taken back (%u of 3)",untaken);
+    if(untaken>=Fails) quit(L"the driver display does not take it");
+    else if(++busy>Tries) quit(L"the way to the driver display stays busy");
+}
 static void step(bool wanted,bool on) {
     static Words m;
     const unsigned t=GetTickCount(),tap=hud ? *hud : 0;
     if(!quiet::next) return;
+    // The phone's turns: not with the test, not while the car's own navigation leads, and only from a place that is clean
+    const bool route=!stage && !tap && guided && *guided && turns && turns(next,t);
+    static unsigned told;
+    if(!route) { spent=false; restAt=0; }
+    const bool leads=route && !never && !spent && !(have && !street) && (live || !lit) && (!restAt || (int)(t-restAt)>=(int)Rest);
+    if(leads && !live) { live=1; restAt=0; dueAt=t; busy=untaken=0; if(told<40) { ++told; ihu_log(L"[under] the phone's turns: begin"); } }
+    if(!leads && live) { live=0; if(route) restAt=t|1; if(told<40) ihu_log(L"[under] the phone's turns: %s",!route ? L"the phone leads no more, or the test is wanted" : L"the car's own directions have come"); }
     if(!tap && stage) stop(L"stopped");
     if(tap && never) stop(L"not possible with this driver display");
     else if(tap && stage<2 && (int)(t-tap)>=(int)Fresh) stop(L"it could not begin");
-    else if(tap && !stage) { stage=1; dueAt=t; busy=untaken=0; ihu_log(L"[under] HUD test: begins"); }
+    else if(tap && !stage && !live && !lit) { stage=1; dueAt=t; busy=untaken=0; ihu_log(L"[under] HUD test: begins"); }
     if(never) return;
     if(tired) wanted=false;
-    if(stage) wanted=on=true;
+    if(stage || live) wanted=on=true;
     if(!program) {
         unsigned id; bool left;
         if((!on && !owed) || (findAt && (int)(t-findAt)<(int)Retry)) return;
         findAt=t|1;
         if(!open(id,left)) return;
         if(left) { aside=1; owed=true; restore(); }
-        if(stage || lit) tiles::ready();                  // else only a phone brings the radio's functions for the lock
+        if(stage || live || lit) tiles::ready();                  // else only a phone brings the radio's functions for the lock
         if(!connect(id)) { drop(); return; }
         shown=0; back=false; openAt=t;
         if(owed) { nothing(last); have=street=made=back=standing=true; owed=false; busy=0; }
     }
-    if(stage && first && !draws) draws=exact();
+    if((stage || live) && first && !draws) draws=exact();
     if(stage && !draws) { stop(L"not possible with this build of the driver display's program: its way of drawing arrows is not known"); return; }
+    if(live && !draws) { quit(L"not possible with this build of the driver display's program: its way of drawing arrows is not known"); return; }
     if(!on && !aside && !back && !asks) { drop(); return; }
     // The program may have begun anew: then its table is as it was, and the HMI writes all again
     unsigned now=0;
@@ -485,7 +566,8 @@ static void step(bool wanted,bool on) {
     if(news && !lost) { shown=0; back=standing; busy=0; }       // it stands on the display, in place of what was owed; once more if our lines are still beside it
     if(news && lost && !aside) { back=true; busy=shown=0; }     // it came just before its way was put back
     if(stage && have && !street) stop(L"the car's own directions have come");
-    if(aside && (!wanted || !street || (lit && !stage))) end();
+    if(live && have && !street) { live=0; restAt=t|1; ihu_log(L"[under] the phone's turns: the car's own directions have come"); }
+    if(aside && (!wanted || !street || (lit && !stage && !live))) end();
     // It has forgotten what it wrote (below); only at a word from the car's navigation does it look again
     if(asks && (have || aside)) asks=0;
     if(asks && forget && (int)(t-askAt)>=(int)Ask) { static const Words none={}; if(call(Forget,none)) { forget=false; ihu_log(L"[under] the road signs are thrown away"); } else if(++busy>Tries) forget=false; return; }
@@ -519,6 +601,7 @@ static void step(bool wanted,bool on) {
     if(!wanted || (have ? !street : (int)(t-openAt)<(int)Patience)) return;
     if(!have) { nothing(last); have=street=made=true; ihu_log(L"[under] the HMI has written nothing here yet: the song does not wait for it"); }
     if(stage) { trial(t); return; }
+    if(live) { guide(t); return; }
     const unsigned song_=title::told_;
     if(!song_) return;
     // The phone often gives an empty picture first and the right one a moment later: then the song is written once more
@@ -532,6 +615,7 @@ static void step(bool wanted,bool on) {
 }
 // All as it was, before we go
 static void finish() {
+    guided=0;
     for(int i=0;i<40 && (aside || back || asks || lit);i++) { step(false,false); Sleep(Tick); }
     restore(); drop();
 }

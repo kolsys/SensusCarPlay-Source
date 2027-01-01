@@ -378,6 +378,16 @@ public:
       set("oldMusic",voice::old);
       return;
     }
+    if(what==action::EnableTurns || what==action::DisableTurns) {
+      // The iPhone's turns on the driver display (guidance.h, under.h), kept for the next start. The phone is asked for them when it connects
+      const wchar_t *file=boot::in(g_base,L"hud-on");
+      if(what==action::EnableTurns) boot::put(file,1); else DeleteFileW(file);
+      const bool on=boot::there(file);
+      if(shared::area) shared::area->hudWanted=on;
+      ihu_log(L"[host] the iPhone's turns on the driver display: %s",on ? L"on" : L"off");
+      set("hudGuidance",on);
+      return;
+    }
     if(what==action::HudTest) {
       // The test of the HUD, or its end. The receiver does it, also without an iPhone
       if(!shared::area) return;
@@ -418,6 +428,7 @@ public:
     memset(&shared::area->blue,0,sizeof shared::area->blue); memset(&shared::area->air,0,sizeof shared::area->air); blueBeat=0;
     memset(&shared::area->screen,0,sizeof shared::area->screen); told=0; set("lineCount",0);
     shared::area->air.on=air;
+    shared::area->hudWanted=boot::there(boot::in(g_base,L"hud-on"));
     seen=check::Status{};
     publish();
     wsprintfW(path,L"%sSensusCarPlayReceiver.exe",g_dir);
@@ -440,7 +451,8 @@ public:
     voice::old=boot::there(boot::in(g_base,L"music-old")); set("oldMusic",voice::old);
     cluster::home=g_base; cluster::read(); showMap();
     hw::native::begin(g_base);
-    if(shared::open()) { startDecoder(); voice::begin(); }
+    const bool hudOn=boot::there(boot::in(g_base,L"hud-on")); set("hudGuidance",hudOn);
+    if(shared::open()) { shared::area->hudWanted=hudOn; startDecoder(); voice::begin(); }
     night::begin(g_base); set("theme",night::selected);
     readStatus();
     if(shared::area) fullSeen=shared::area->wantFull;
